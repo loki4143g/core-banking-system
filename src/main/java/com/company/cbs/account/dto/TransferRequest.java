@@ -8,14 +8,14 @@ import java.math.BigDecimal;
 
 public class TransferRequest {
 
-    @NotBlank
+    @NotBlank(message = "Source account number is required")
     private String fromAccountNumber;
 
-    @NotBlank
+    @NotBlank(message = "Destination account number is required")
     private String toAccountNumber;
 
-    @NotNull
-    @DecimalMin("0.01")
+    @NotNull(message = "Transfer amount is required")
+    @DecimalMin(value = "0.01", message = "Transfer amount must be greater than 0")
     private BigDecimal amount;
 
     public String getFromAccountNumber() {
