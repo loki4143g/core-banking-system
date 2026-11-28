@@ -10,9 +10,16 @@ import com.company.cbs.customer.entity.Customer;
 import com.company.cbs.customer.repository.CustomerRepository;
 import com.company.cbs.exception.InsufficientBalanceException;
 import com.company.cbs.exception.ResourceNotFoundException;
+import com.company.cbs.security.entity.AppRole;
+import com.company.cbs.security.entity.AppUser;
+import com.company.cbs.security.repository.AppUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -25,12 +32,15 @@ public class AccountService {
 
     private final AccountRespository accountRespository;
     private final CustomerRepository customerRepository;
+    private final AppUserRepository appUserRepository;
     private static final Logger log = LoggerFactory.getLogger(AccountService.class);
 
     public AccountService(AccountRespository accountRespository,
-                          CustomerRepository customerRepository){
+                          CustomerRepository customerRepository,
+                          AppUserRepository appUserRepository){
         this.accountRespository = accountRespository;
         this.customerRepository = customerRepository;
+        this.appUserRepository = appUserRepository;
     }
 
     @Transactional
@@ -67,10 +77,40 @@ public class AccountService {
 
     @Transactional(readOnly = true)
     public AccountResponse getAccount(String accountNumber){
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+
+        String username = authentication.getName();
+
+        AppUser appUser = appUserRepository.findByUsername(username)
+                .orElseThrow(() ->
+                        new UsernameNotFoundException("User not found"));
+
+
         Account account = accountRespository.findByAccountNumber(accountNumber)
                 .orElseThrow(()->
                         new ResourceNotFoundException("Account not found:" + accountNumber)
                 );
+
+        if(appUser.getAppRole() == AppRole.ADMIN){
+            return mapToResponse(account);
+        }
+
+        if(appUser.getCustomer() == null){
+            throw new AccessDeniedException(
+                    "No customer profile is associated with this user"
+            );
+        }
+
+        Long loggedInCustomerId = appUser.getCustomer().getId();
+
+        Long accountOwnerId = account.getCustomer().getId();
+
+        if(!loggedInCustomerId.equals(accountOwnerId)){
+            throw new AccessDeniedException(
+                    "You are not authorized to access this account"
+            );
+        }
 
         return mapToResponse(account);
     }
@@ -92,6 +132,14 @@ public class AccountService {
     @Transactional
     public void transferMoney(TransferRequest request){
 
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+
+        String username = authentication.getName();
+
+        AppUser appUser = appUserRepository.findByUsername(username)
+                .orElseThrow(() ->
+                        new UsernameNotFoundException("User not found"));
+
         log.info("Transfer initiated");
 
         if(request.getFromAccountNumber().equals(request.getToAccountNumber())){
@@ -99,9 +147,35 @@ public class AccountService {
         }
 
         Account fromAccount = accountRespository
-                .findByAccountNumber(request.getFromAccountNumber())
+                .findByAccountNumberWithCustomer(request.getFromAccountNumber())
                 .orElseThrow(()->
                         new ResourceNotFoundException("Source Account Not found"));
+
+        if(appUser.getAppRole() != AppRole.ADMIN){
+            if (appUser.getCustomer() == null) {
+                throw new AccessDeniedException(
+                        "No customer profile associated with this user"
+                );
+            }
+
+            if (fromAccount.getCustomer() == null) {
+                throw new AccessDeniedException(
+                        "Source account has no customer owner"
+                );
+            }
+
+            Long loggedInCustomerId =
+                    appUser.getCustomer().getId();
+
+            Long sourceAccountOwnerId =
+                    fromAccount.getCustomer().getId();
+
+            if (!loggedInCustomerId.equals(sourceAccountOwnerId)) {
+                throw new AccessDeniedException(
+                        "You are not authorized to transfer funds from this account"
+                );
+            }
+        }
 
         Account toAccount = accountRespository
                 .findByAccountNumber(request.getToAccountNumber())
