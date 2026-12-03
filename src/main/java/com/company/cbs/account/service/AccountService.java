@@ -13,6 +13,10 @@ import com.company.cbs.exception.ResourceNotFoundException;
 import com.company.cbs.security.entity.AppRole;
 import com.company.cbs.security.entity.AppUser;
 import com.company.cbs.security.repository.AppUserRepository;
+import com.company.cbs.transaction.entity.Transaction;
+import com.company.cbs.transaction.entity.TransactionStatus;
+import com.company.cbs.transaction.entity.TransactionType;
+import com.company.cbs.transaction.repository.TransactionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -33,18 +37,35 @@ public class AccountService {
     private final AccountRespository accountRespository;
     private final CustomerRepository customerRepository;
     private final AppUserRepository appUserRepository;
+    private final TransactionRepository transactionRepository;
     private static final Logger log = LoggerFactory.getLogger(AccountService.class);
 
     public AccountService(AccountRespository accountRespository,
                           CustomerRepository customerRepository,
-                          AppUserRepository appUserRepository){
+                          AppUserRepository appUserRepository,
+                          TransactionRepository transactionRepository){
         this.accountRespository = accountRespository;
         this.customerRepository = customerRepository;
         this.appUserRepository = appUserRepository;
+        this.transactionRepository = transactionRepository;
     }
 
     @Transactional
     public AccountResponse createAccount(AccountCreateRequest request){
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+
+        String username = authentication.getName();
+
+        AppUser appUser = appUserRepository.findByUsername(username)
+                .orElseThrow(() ->
+                        new UsernameNotFoundException("User not found"));
+
+        if(appUser.getAppRole()==AppRole.CUSTOMER && !appUser.getCustomer().getId().equals(request.customerId())){
+            throw new AccessDeniedException(
+                    "You cannot create an account for another customer"
+            );
+        }
 
         Customer customer = customerRepository
                 .findById(request.customerId())
@@ -198,6 +219,19 @@ public class AccountService {
         fromAccount.setBalance(fromAccount.getBalance().subtract(request.getAmount()));
         //throw new RuntimeException("Simulated transfer failure");
         toAccount.setBalance(toAccount.getBalance().add(request.getAmount()));
+
+        // Saving the Transaction
+        String transactionReference = "TXN-"+UUID.randomUUID();
+        Transaction transaction = new Transaction();
+        transaction.setTransactionReference(transactionReference);
+        transaction.setSourceAccount(fromAccount);
+        transaction.setDestinationAccount(toAccount);
+        transaction.setAmount(request.getAmount());
+        transaction.setTransactionType(TransactionType.FUND_TRANSFER);
+        transaction.setStatus(TransactionStatus.SUCCESS);
+        transaction.setDescription("Fund Transfer");
+        transactionRepository.save(transaction);
+
         log.info("Transfer Successful from account {} to account {}",fromAccount.getAccountNumber(), toAccount.getAccountNumber());
     }
 

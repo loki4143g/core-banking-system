@@ -96,7 +96,7 @@ public class GlobalExceptionHandler {
 
         return buildResponse(
                 HttpStatus.FORBIDDEN,
-                "You do not have permission to access this resource",
+                ex.getMessage(),
                 request.getRequestURI()
         );
     }
